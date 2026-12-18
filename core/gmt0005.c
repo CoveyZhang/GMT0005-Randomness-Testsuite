@@ -489,9 +489,9 @@ GMT_API gmt_result_t gmt_test_runs(const uint8_t *data, uint64_t n_bits) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* 5.6 游程分布检测 (Runs Distribution Test)                                 */
+/* 5.6 游程分布检测 (Runs Distribution Test) — 2021 & 2012                   */
 /* ------------------------------------------------------------------------- */
-GMT_API gmt_result_t gmt_test_runs_dist(const uint8_t *data, uint64_t n_bits) {
+static gmt_result_t runs_dist_impl(const uint8_t *data, uint64_t n_bits, int legacy_2012) {
     if (!data || n_bits < 20) return err_result(GMT_ERR_INVALID);
 
     int k = 0;
@@ -510,6 +510,17 @@ GMT_API gmt_result_t gmt_test_runs_dist(const uint8_t *data, uint64_t n_bits) {
     uint8_t cur_bit = get_bit(data, 0);
     uint64_t run_len = 0;
 
+    #define RECORD_RUN(bit_val, len_val) do { \
+        if (legacy_2012) { \
+            if ((len_val) <= (uint64_t)k) { \
+                if (bit_val) b[(len_val)]++; else g[(len_val)]++; \
+            } \
+        } else { \
+            int _idx = ((len_val) > (uint64_t)k) ? k : (int)(len_val); \
+            if (bit_val) b[_idx]++; else g[_idx]++; \
+        } \
+    } while (0)
+
     uint64_t full_bytes = n_bits >> 3;
     for (uint64_t bi = 0; bi < full_bytes; ++bi) {
         uint8_t byte = data[bi];
@@ -520,8 +531,7 @@ GMT_API gmt_result_t gmt_test_runs_dist(const uint8_t *data, uint64_t n_bits) {
             if (bit == cur_bit) {
                 run_len++;
             } else {
-                int idx = (run_len > (uint64_t)k) ? k : (int)run_len;
-                if (cur_bit) b[idx]++; else g[idx]++;
+                RECORD_RUN(cur_bit, run_len);
                 cur_bit = bit;
                 run_len = 1;
             }
@@ -532,40 +542,54 @@ GMT_API gmt_result_t gmt_test_runs_dist(const uint8_t *data, uint64_t n_bits) {
         if (bit == cur_bit) {
             run_len++;
         } else {
-            int idx = (run_len > (uint64_t)k) ? k : (int)run_len;
-            if (cur_bit) b[idx]++; else g[idx]++;
+            RECORD_RUN(cur_bit, run_len);
             cur_bit = bit;
             run_len = 1;
         }
     }
-    /* Flush final run */
-    {
-        int idx = (run_len > (uint64_t)k) ? k : (int)run_len;
-        if (cur_bit) b[idx]++; else g[idx]++;
-    }
-
-    uint64_t T = 0;
-    for (int i = 1; i <= k; ++i) T += b[i] + g[i];
-    if (T == 0) return err_result(GMT_ERR_INVALID);
+    RECORD_RUN(cur_bit, run_len);
+    #undef RECORD_RUN
 
     double v = 0.0;
-    for (int i = 1; i <= k; ++i) {
-        double ep = (i < k) ? ((double)T / ldexp(1.0, i + 1))
-                            : ((double)T / ldexp(1.0, k));
-        double db = (double)b[i] - ep;
-        double dg = (double)g[i] - ep;
-        v += (db * db + dg * dg) / ep;
+    if (legacy_2012) {
+        /* GM/T 0005-2012 Section 4.4.7: compare b_i, g_i directly against e_i */
+        for (int i = 1; i <= k; ++i) {
+            double ei = ((double)n_bits - (double)i + 3.0) / ldexp(1.0, i + 2);
+            double db = (double)b[i] - ei;
+            double dg = (double)g[i] - ei;
+            v += (db * db + dg * dg) / ei;
+        }
+    } else {
+        /* GM/T 0005-2021 Section 5.6.2: normalize by total runs T */
+        uint64_t T = 0;
+        for (int i = 1; i <= k; ++i) T += b[i] + g[i];
+        if (T == 0) return err_result(GMT_ERR_INVALID);
+        for (int i = 1; i <= k; ++i) {
+            double ep = (i < k) ? ((double)T / ldexp(1.0, i + 1))
+                                : ((double)T / ldexp(1.0, k));
+            double db = (double)b[i] - ep;
+            double dg = (double)g[i] - ep;
+            v += (db * db + dg * dg) / ep;
+        }
     }
 
     double p = gmt_igamc((double)(k - 1), v * 0.5);
     return ok_result(v, p, p);
 }
 
+GMT_API gmt_result_t gmt_test_runs_dist(const uint8_t *data, uint64_t n_bits) {
+    return runs_dist_impl(data, n_bits, 0);
+}
+
+GMT_API gmt_result_t gmt_test_runs_dist_2012(const uint8_t *data, uint64_t n_bits) {
+    return runs_dist_impl(data, n_bits, 1);
+}
+
 /* ------------------------------------------------------------------------- */
-/* 5.7 块内最大游程检测 (Longest Run of Ones / Zeros in a Block)              */
+/* 5.7 块内最大游程检测 (Longest Run of Ones / Zeros) — 2021 & 2012          */
 /* ------------------------------------------------------------------------- */
-GMT_API gmt_result_t gmt_test_longest_run(const uint8_t *data, uint64_t n_bits,
-                                          int m, int target_bit) {
+static gmt_result_t longest_run_impl(const uint8_t *data, uint64_t n_bits,
+                                     int m, int target_bit, int legacy_2012) {
     if (!data || n_bits < 128) return err_result(GMT_ERR_INVALID);
 
     /* Auto-select m if m <= 0 per Table B.1 */
@@ -576,9 +600,13 @@ GMT_API gmt_result_t gmt_test_longest_run(const uint8_t *data, uint64_t n_bits,
     }
 
     static const double pi8[4] = {0.2148, 0.3672, 0.2305, 0.1875};
-    static const double pi128[6] = {0.1174, 0.2430, 0.2494, 0.1752, 0.1027, 0.1124};
-    static const double pi10000[7] = {
+    static const double pi128_2021[6] = {0.1174, 0.2430, 0.2494, 0.1752, 0.1027, 0.1124};
+    static const double pi128_2012[6] = {0.1174, 0.2430, 0.2493, 0.1752, 0.1027, 0.1124};
+    static const double pi10000_2021[7] = {
         0.086632, 0.208201, 0.248419, 0.193913, 0.121458, 0.068011, 0.073366
+    };
+    static const double pi10000_2012[7] = {
+        0.0882, 0.2092, 0.2483, 0.1933, 0.1208, 0.0675, 0.0727
     };
 
     int K, min_v;
@@ -586,9 +614,9 @@ GMT_API gmt_result_t gmt_test_longest_run(const uint8_t *data, uint64_t n_bits,
     if (m == 8) {
         K = 3; min_v = 1; pi = pi8;
     } else if (m == 128) {
-        K = 5; min_v = 4; pi = pi128;
+        K = 5; min_v = 4; pi = legacy_2012 ? pi128_2012 : pi128_2021;
     } else if (m == 10000) {
-        K = 6; min_v = 10; pi = pi10000;
+        K = 6; min_v = 10; pi = legacy_2012 ? pi10000_2012 : pi10000_2021;
     } else {
         return err_result(GMT_ERR_INVALID);
     }
@@ -637,6 +665,16 @@ GMT_API gmt_result_t gmt_test_longest_run(const uint8_t *data, uint64_t n_bits,
 
     double p = gmt_igamc((double)K * 0.5, v * 0.5);
     return ok_result(v, p, p);
+}
+
+GMT_API gmt_result_t gmt_test_longest_run(const uint8_t *data, uint64_t n_bits,
+                                          int m, int target_bit) {
+    return longest_run_impl(data, n_bits, m, target_bit, 0);
+}
+
+GMT_API gmt_result_t gmt_test_longest_run_2012(const uint8_t *data, uint64_t n_bits,
+                                               int m, int target_bit) {
+    return longest_run_impl(data, n_bits, m, target_bit, 1);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1116,9 +1154,9 @@ GMT_API gmt_result_t gmt_test_maurer(const uint8_t *data, uint64_t n_bits, int L
 }
 
 /* ------------------------------------------------------------------------- */
-/* 5.15 离散傅立叶检测 (Discrete Fourier Transform / Spectral Test)          */
+/* 5.15 离散傅立叶检测 (DFT / Spectral Test) — 2021 & 2012                   */
 /* ------------------------------------------------------------------------- */
-GMT_API gmt_result_t gmt_test_dft(const uint8_t *data, uint64_t n_bits) {
+static gmt_result_t dft_impl(const uint8_t *data, uint64_t n_bits, int legacy_2012) {
     if (!data || n_bits < 2) return err_result(GMT_ERR_INVALID);
 
     double dn = (double)n_bits;
@@ -1129,10 +1167,20 @@ GMT_API gmt_result_t gmt_test_dft(const uint8_t *data, uint64_t n_bits) {
     }
 
     double n0 = 0.95 * dn * 0.5;
-    double v = ((double)n1 - n0) / sqrt(0.95 * 0.05 * dn / 3.8);
+    /* 2012 Section 4.4.16 uses n/4; 2021 Section 5.15.2 uses n/3.8 */
+    double denom_div = legacy_2012 ? 4.0 : 3.8;
+    double v = ((double)n1 - n0) / sqrt(0.95 * 0.05 * dn / denom_div);
     double p = erfc(fabs(v) * INV_SQRT2);
     double q = 0.5 * erfc(v * INV_SQRT2);
     return ok_result(v, p, q);
+}
+
+GMT_API gmt_result_t gmt_test_dft(const uint8_t *data, uint64_t n_bits) {
+    return dft_impl(data, n_bits, 0);
+}
+
+GMT_API gmt_result_t gmt_test_dft_2012(const uint8_t *data, uint64_t n_bits) {
+    return dft_impl(data, n_bits, 1);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1162,6 +1210,9 @@ GMT_API int gmt_run_tasks(const uint8_t *data, uint64_t n_bits,
             case GMT_TEST_LINEAR_COMPLEXITY: results[i] = gmt_test_linear_complexity(data, n_bits, p1); break;
             case GMT_TEST_MAURER:            results[i] = gmt_test_maurer(data, n_bits, p1, p2); break;
             case GMT_TEST_DFT:               results[i] = gmt_test_dft(data, n_bits); break;
+            case GMT_TEST_RUNS_DIST_2012:    results[i] = gmt_test_runs_dist_2012(data, n_bits); break;
+            case GMT_TEST_LONGEST_RUN_2012:  results[i] = gmt_test_longest_run_2012(data, n_bits, p1, p2); break;
+            case GMT_TEST_DFT_2012:          results[i] = gmt_test_dft_2012(data, n_bits); break;
             default:                         results[i] = err_result(GMT_ERR_INVALID); break;
         }
     }

@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GM/T 0005—2021 随机性检测系统</title>
+  <title>GM/T 0005 随机性检测系统（2012 / 2021）</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="std-badge">GM/T 0005—2021</span>
-        <h1>随机性检测系统</h1>
+        <span class="std-badge">GM/T 0005</span>
+        <h1>随机性检测系统（2012 / 2021）</h1>
       </div>
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="batch" role="tab">样本集检测</button>
@@ -75,8 +75,14 @@
 
       <div class="panel">
         <div class="panel-head">
-          <h2>2. 选择检测规格与参数</h2>
-          <span class="muted" id="cpu-hint"></span>
+          <h2>2. 选择标准版本与检测参数</h2>
+          <div class="row-gap wrap">
+            <div class="seg-group" id="std-mode-group">
+              <button type="button" class="seg active" data-std="2021">GM/T 0005—2021</button>
+              <button type="button" class="seg" data-std="2012">GM/T 0005—2012</button>
+            </div>
+            <span class="muted" id="cpu-hint"></span>
+          </div>
         </div>
 
         <div class="preset-grid" id="preset-grid"></div>
@@ -105,8 +111,8 @@
             <span>显著性水平 α（通过率）</span>
             <input type="number" id="opt-alpha" class="input" value="0.01" step="0.001" min="0.0001" max="0.5">
           </label>
-          <label class="field">
-            <span>显著性水平 α<sub>T</sub>（均匀性）</span>
+          <label class="field" id="field-alpha-t">
+            <span>显著性水平 α<sub>T</sub>（均匀性<span id="alpha-t-note"></span>）</span>
             <input type="number" id="opt-alpha-t" class="input" value="0.0001" step="0.0001" min="0.000001" max="0.5">
           </label>
           <label class="field">
@@ -207,9 +213,15 @@
       <div class="panel">
         <div class="panel-head">
           <h2>单样本快速检测</h2>
-          <div class="seg-group" id="quick-mode-group">
-            <button class="seg active" data-qmode="bits">0/1 比特串</button>
-            <button class="seg" data-qmode="hex">十六进制（Hex）</button>
+          <div class="row-gap wrap">
+            <div class="seg-group" id="quick-std-group">
+              <button type="button" class="seg active" data-qstd="2021">2021 版</button>
+              <button type="button" class="seg" data-qstd="2012">2012 版</button>
+            </div>
+            <div class="seg-group" id="quick-mode-group">
+              <button class="seg active" data-qmode="bits">0/1 比特串</button>
+              <button class="seg" data-qmode="hex">十六进制（Hex）</button>
+            </div>
           </div>
         </div>
         <div class="quick-presets">
@@ -305,7 +317,8 @@
       </div>
 
       <div class="panel">
-        <h2>附录 A 三种标准样本长度及检测设置</h2>
+        <h2>各版本标准样本长度及检测设置</h2>
+        <p class="muted">GM/T 0005—2012 仅规定 1,000,000 bit 单一规格（正文 4.4.13 近似熵取 <code>m=2, 5</code>，资料性表 B.1 仅列 <code>m=5</code>，本软件按规范性正文默认取 <code>m=2, 5</code>）；GM/T 0005—2021 在规范性附录 A 中规定 3 种规格。</p>
         <div id="spec-presets-wrap"></div>
       </div>
     </section>

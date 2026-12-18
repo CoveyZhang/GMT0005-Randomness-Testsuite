@@ -1,11 +1,13 @@
 (() => {
   const state = {
     info: null,
+    standard: '2021',
     presetId: '20k',
     sourceMode: 'upload',
     uploadId: null,
     uploadName: null,
     quickMode: 'bits',
+    quickStandard: '2021',
     activeJobId: null,
     pollTimer: null,
     currentReport: null,
@@ -176,17 +178,31 @@
     }
   });
 
-  // ---- Presets ----
+  // ---- Standard version & Presets ----
+  $$('#std-mode-group .seg').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.standard = btn.dataset.std;
+      $$('#std-mode-group .seg').forEach((b) => b.classList.toggle('active', b.dataset.std === state.standard));
+      state.presetId = state.standard === '2012' ? '2012-1m' : '20k';
+      const is2012 = state.standard === '2012';
+      $('#opt-alpha-t').disabled = is2012;
+      $('#alpha-t-note').textContent = is2012 ? '，2012版无' : '';
+      renderPresets();
+      renderTaskCheckboxes();
+    });
+  });
+
   function renderPresets() {
     const grid = $('#preset-grid');
     grid.innerHTML = '';
-    ['20k', '1m', '100m'].forEach((pid) => {
+    const ids = state.standard === '2012' ? ['2012-1m'] : ['20k', '1m', '100m'];
+    ids.forEach((pid) => {
       const p = state.info.presets[pid];
       const card = document.createElement('div');
       card.className = `preset-card ${pid === state.presetId ? 'active' : ''}`;
       card.innerHTML = `
         <div class="preset-title">${p.sample_bits.toLocaleString()} bit（${esc(p.table_ref)}）</div>
-        <div class="preset-meta">${p.method_count} 种方法 · ${p.item_count} 个独立检测项 · 单样本 ${fmtBytes(p.sample_bytes)}</div>
+        <div class="preset-meta">${p.method_count} 种方法 · ${p.item_count} 个检测项 · 单样本 ${fmtBytes(p.sample_bytes)}${p.has_uniformity ? '' : ' · 仅判定通过率'}</div>
       `;
       card.addEventListener('click', () => {
         state.presetId = pid;
@@ -224,6 +240,7 @@
     }
 
     const payload = {
+      standard: state.standard,
       preset_id: state.presetId,
       sample_count: $('#opt-samples').value.trim() || null,
       format: $('#opt-format').value,
@@ -381,8 +398,9 @@
 
     const banner = $('#verdict-banner');
     banner.className = `verdict-banner ${report.passed ? 'pass' : 'fail'}`;
-    $('#verdict-title').textContent = report.passed ? '综合判定：通过（PASS）' : '综合判定：未通过（FAIL）';
-    $('#verdict-sub').textContent = `通过检测项 ${report.passed_items} / ${report.total_items} · α = ${report.alpha}，α_T = ${report.alpha_t} · 耗时 ${report.elapsed_sec.toFixed(3)} 秒（${report.workers} 线程）`;
+    $('#verdict-title').textContent = `${report.standard} · ${report.passed ? '通过（PASS）' : '未通过（FAIL）'}`;
+    const alphaTxt = report.has_uniformity ? `α = ${report.alpha}，α_T = ${report.alpha_t}` : `α = ${report.alpha}（2012 版无均匀性判定）`;
+    $('#verdict-sub').textContent = `通过检测项 ${report.passed_items} / ${report.total_items} · ${alphaTxt} · 耗时 ${report.elapsed_sec.toFixed(3)} 秒（${report.workers} 线程）`;
 
     $('#kpi-grid').innerHTML = `
       <div class="kpi-card"><div class="kpi-k">待检数据源</div><div class="kpi-v">${esc(report.source)}</div></div>
@@ -400,8 +418,14 @@
     }
 
     renderResultTable();
-    const first = report.items.find((i) => !i.passed) || report.items[0];
-    if (first) renderDetailChart(first, report);
+    const detailPanel = $('#detail-panel');
+    if (report.has_uniformity) {
+      detailPanel.classList.remove('hidden');
+      const first = report.items.find((i) => !i.passed) || report.items[0];
+      if (first) renderDetailChart(first, report);
+    } else {
+      detailPanel.classList.add('hidden');
+    }
     $('#report-area').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -424,9 +448,17 @@
       tr.className = `clickable ${it.key === state.selectedItemKey ? 'selected' : ''}`;
       tr.dataset.key = it.key;
       const prBadge = it.pass_rate_ok ? '<span class="badge b-ok">通过</span>' : '<span class="badge b-bad">未通过</span>';
-      const uCell = report.sample_count === 1
-        ? '<span class="badge b-na">单样本</span>'
-        : `<span class="mono">${it.uniformity_pt.toFixed(6)}</span> ${it.uniformity_ok ? '<span class="badge b-ok">通过</span>' : '<span class="badge b-bad">未通过</span>'}`;
+      let uCell, sparkCell;
+      if (!report.has_uniformity) {
+        uCell = '<span class="badge b-na">2012版无</span>';
+        sparkCell = '<span class="muted">—</span>';
+      } else if (report.sample_count === 1) {
+        uCell = '<span class="badge b-na">单样本</span>';
+        sparkCell = sparklineSvg(it.q_bins, expected);
+      } else {
+        uCell = `<span class="mono">${it.uniformity_pt.toFixed(6)}</span> ${it.uniformity_ok ? '<span class="badge b-ok">通过</span>' : '<span class="badge b-bad">未通过</span>'}`;
+        sparkCell = sparklineSvg(it.q_bins, expected);
+      }
       const fBadge = it.passed ? '<span class="badge b-ok">通过</span>' : '<span class="badge b-bad">未通过</span>';
 
       tr.innerHTML = `
@@ -437,10 +469,12 @@
         <td class="mono">${it.pass_count} / ${it.valid_count}</td>
         <td><span class="mono">${(it.pass_rate * 100).toFixed(2)}%</span> ${prBadge}</td>
         <td>${uCell}</td>
-        <td>${sparklineSvg(it.q_bins, expected)}</td>
+        <td>${sparkCell}</td>
         <td>${fBadge}</td>
       `;
-      tr.addEventListener('click', () => renderDetailChart(it, report));
+      if (report.has_uniformity) {
+        tr.addEventListener('click', () => renderDetailChart(it, report));
+      }
       tbody.appendChild(tr);
     });
   }
@@ -463,6 +497,10 @@
     $$('#quick-mode-group .seg').forEach((b) => b.classList.toggle('active', b.dataset.qmode === mode));
   }
   $$('#quick-mode-group .seg').forEach((b) => b.addEventListener('click', () => setQuickMode(b.dataset.qmode)));
+  $$('#quick-std-group .seg').forEach((b) => b.addEventListener('click', () => {
+    state.quickStandard = b.dataset.qstd;
+    $$('#quick-std-group .seg').forEach((x) => x.classList.toggle('active', x.dataset.qstd === state.quickStandard));
+  }));
   $('#btn-fill-c1').addEventListener('click', () => { setQuickMode('bits'); $('#quick-input').value = C1_BITS; });
   $('#btn-fill-c2').addEventListener('click', () => { setQuickMode('bits'); $('#quick-input').value = C2_BITS; });
   $('#btn-fill-clear').addEventListener('click', () => { $('#quick-input').value = ''; });
@@ -485,23 +523,30 @@
         body: JSON.stringify({
           sequence: seq,
           mode: state.quickMode,
+          standard: state.quickStandard,
           alpha: parseFloat($('#quick-alpha').value) || 0.01,
         }),
       });
       $('#quick-result').classList.remove('hidden');
-      $('#quick-summary').innerHTML = `快速检测结果：${res.passed ? '<span class="badge b-ok">通过</span>' : '<span class="badge b-bad">未通过</span>'} （${res.passed_items} / ${res.total_items}）`;
+      $('#quick-summary').innerHTML = `${esc(res.standard_label)} 快速检测：${res.passed ? '<span class="badge b-ok">通过</span>' : '<span class="badge b-bad">未通过</span>'} （${res.passed_items} / ${res.total_items}）`;
       $('#quick-meta').textContent = `长度 ${res.n_bits.toLocaleString()} bit（0: ${res.zeros.toLocaleString()}, 1: ${res.ones.toLocaleString()}）· 耗时 ${res.elapsed_ms} ms`;
-      $('#quick-tbody').innerHTML = res.items.map((it) => `
+      $('#quick-tbody').innerHTML = res.items.map((it) => {
+        const pTxt = (it.p_value1 != null && it.p_value2 != null)
+          ? `${it.p_value.toFixed(6)} <span class="muted">(${it.p_value1.toFixed(4)} / ${it.p_value2.toFixed(4)})</span>`
+          : it.p_value.toFixed(6);
+        const qTxt = it.q_value == null ? '<span class="muted">—</span>' : it.q_value.toFixed(6);
+        return `
         <tr>
           <td>${esc(it.section)}</td>
           <td class="left">${esc(it.label)}</td>
           <td>${esc(it.param)}</td>
           <td class="mono">${it.stat.toFixed(6)}</td>
-          <td class="mono">${it.p_value.toFixed(6)}</td>
-          <td class="mono">${it.q_value.toFixed(6)}</td>
+          <td class="mono">${pTxt}</td>
+          <td class="mono">${qTxt}</td>
           <td>${it.passed ? '<span class="badge b-ok">PASS</span>' : '<span class="badge b-bad">FAIL</span>'}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
     } catch (e) {
       err.textContent = e.message;
     }
@@ -582,7 +627,7 @@
 
   function renderSpecTables() {
     const wrap = $('#spec-presets-wrap');
-    wrap.innerHTML = ['20k', '1m', '100m'].map((pid) => {
+    wrap.innerHTML = ['20k', '1m', '100m', '2012-1m'].map((pid) => {
       const p = state.info.presets[pid];
       const rows = p.tasks.map((t, i) => `
         <tr><td>${i + 1}</td><td>${esc(t.section)}</td><td class="left">${esc(t.method)}</td><td>${esc(t.param)}</td><td class="left">${t.items.map(esc).join('、')}</td></tr>

@@ -15,14 +15,17 @@ from .spec import (
     TEST_BLOCK_FREQ,
     TEST_CUSUM,
     TEST_DFT,
+    TEST_DFT_2012,
     TEST_LINEAR_COMPLEXITY,
     TEST_LONGEST_RUN,
+    TEST_LONGEST_RUN_2012,
     TEST_MATRIX_RANK,
     TEST_MAURER,
     TEST_MONOBIT,
     TEST_POKER,
     TEST_RUNS,
     TEST_RUNS_DIST,
+    TEST_RUNS_DIST_2012,
     TEST_SERIAL,
     TaskSpec,
 )
@@ -58,6 +61,8 @@ class ItemResult:
     stat: float
     p_value: float
     q_value: float
+    p_value1: float | None = None
+    p_value2: float | None = None
 
 
 def _load_library() -> ctypes.CDLL:
@@ -166,8 +171,18 @@ class Engine:
         expanded: List[ItemResult] = []
         for task, res in zip(tasks, c_results):
             if task.test_id == TEST_SERIAL:
-                expanded.append(ItemResult(res.status, res.stat, res.p_value, res.q_value))
-                expanded.append(ItemResult(res.status, res.stat2, res.p_value2, res.q_value2))
+                if task.combine_serial:
+                    # GM/T 0005-2012 Section 4.4.5(f): pass iff P_value1 >= alpha AND P_value2 >= alpha
+                    expanded.append(ItemResult(
+                        res.status, res.stat,
+                        min(res.p_value, res.p_value2),
+                        min(res.q_value, res.q_value2),
+                        p_value1=res.p_value,
+                        p_value2=res.p_value2,
+                    ))
+                else:
+                    expanded.append(ItemResult(res.status, res.stat, res.p_value, res.q_value))
+                    expanded.append(ItemResult(res.status, res.stat2, res.p_value2, res.q_value2))
             else:
                 expanded.append(ItemResult(res.status, res.stat, res.p_value, res.q_value))
         return expanded
@@ -233,6 +248,16 @@ class Engine:
 
     def dft(self, data: bytes, n_bits: int) -> _CGmtResult:
         return self.run_single(data, n_bits, TEST_DFT)
+
+    # GM/T 0005-2012 variants
+    def runs_dist_2012(self, data: bytes, n_bits: int) -> _CGmtResult:
+        return self.run_single(data, n_bits, TEST_RUNS_DIST_2012)
+
+    def longest_run_2012(self, data: bytes, n_bits: int, m: int, target_bit: int = 1) -> _CGmtResult:
+        return self.run_single(data, n_bits, TEST_LONGEST_RUN_2012, m, target_bit)
+
+    def dft_2012(self, data: bytes, n_bits: int) -> _CGmtResult:
+        return self.run_single(data, n_bits, TEST_DFT_2012)
 
 
 _default_engine: Engine | None = None

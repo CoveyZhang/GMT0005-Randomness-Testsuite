@@ -39,7 +39,12 @@ typedef enum {
     GMT_TEST_APPROX_ENTROPY    = 12, /* 5.12 近似熵检测 (p1 = m) */
     GMT_TEST_LINEAR_COMPLEXITY = 13, /* 5.13 线性复杂度检测 (p1 = m) */
     GMT_TEST_MAURER            = 14, /* 5.14 Maurer 通用统计检测 (p1 = L, p2 = Q) */
-    GMT_TEST_DFT               = 15  /* 5.15 离散傅立叶检测 */
+    GMT_TEST_DFT               = 15, /* 5.15 离散傅立叶检测 */
+
+    /* GM/T 0005-2012 legacy variants (only the 3 tests with differing math/tables) */
+    GMT_TEST_RUNS_DIST_2012    = 106, /* 4.4.7 游程分布检测（直接使用 e_i，不合并 >k 游程） */
+    GMT_TEST_LONGEST_RUN_2012  = 107, /* 4.4.8 块内最大“1”游程检测（表 A.3 旧版 pi_i） */
+    GMT_TEST_DFT_2012          = 115  /* 4.4.16 离散傅立叶检测（分母使用 n/4） */
 } gmt_test_id_t;
 
 typedef struct {
@@ -84,6 +89,11 @@ GMT_API gmt_result_t gmt_test_approx_entropy(const uint8_t *data, uint64_t n_bit
 GMT_API gmt_result_t gmt_test_linear_complexity(const uint8_t *data, uint64_t n_bits, int m);
 GMT_API gmt_result_t gmt_test_maurer(const uint8_t *data, uint64_t n_bits, int L, int Q);
 GMT_API gmt_result_t gmt_test_dft(const uint8_t *data, uint64_t n_bits);
+
+/* GM/T 0005-2012 variants */
+GMT_API gmt_result_t gmt_test_runs_dist_2012(const uint8_t *data, uint64_t n_bits);
+GMT_API gmt_result_t gmt_test_longest_run_2012(const uint8_t *data, uint64_t n_bits, int m, int target_bit);
+GMT_API gmt_result_t gmt_test_dft_2012(const uint8_t *data, uint64_t n_bits);
 
 /* Batch execution of multiple tasks on a single sample (thread-safe, GIL-friendly) */
 GMT_API int gmt_run_tasks(const uint8_t *data, uint64_t n_bits,

@@ -56,6 +56,7 @@ class JobState:
             "error": self.error,
         }
         if self.report is not None:
+            d["standard"] = self.report.standard
             d["passed"] = self.report.passed
             d["passed_items"] = self.report.passed_items
             d["total_items"] = self.report.total_items
@@ -446,7 +447,7 @@ def _make_handler(manager: JobManager):
                     return
 
                 if path == "/api/inspect":
-                    preset = get_preset(body.get("preset_id", "20k"))
+                    preset = get_preset(body.get("preset_id"), standard=body.get("standard"))
                     fmt = body.get("format", "auto")
                     src = self._resolve_source(body)
                     avail, resolved = count_available_samples(src, preset.sample_bits, fmt)
@@ -455,7 +456,7 @@ def _make_handler(manager: JobManager):
 
                 if path == "/api/demo":
                     uid, fname, size = manager.create_demo_file(
-                        preset_id=body.get("preset_id", "20k"),
+                        preset_id=body.get("preset_id") or ("2012-1m" if body.get("standard") == "2012" else "20k"),
                         samples=int(body.get("samples", 200)),
                         biased=bool(body.get("biased", False)),
                     )
@@ -467,10 +468,11 @@ def _make_handler(manager: JobManager):
                     label = body.get("source_label") or str(src.name if src.is_file() else src)
                     sc = body.get("sample_count")
                     wk = body.get("workers")
+                    preset = get_preset(body.get("preset_id"), standard=body.get("standard"))
                     job = manager.start_job(
                         source_path=src,
                         source_label=label,
-                        preset_id=body.get("preset_id", "20k"),
+                        preset_id=preset.id,
                         sample_count=int(sc) if sc not in (None, "") else None,
                         fmt=body.get("format", "auto"),
                         bit_order=body.get("bit_order", "msb"),
@@ -493,6 +495,7 @@ def _make_handler(manager: JobManager):
                         body.get("sequence", ""),
                         input_mode=body.get("mode", "bits"),
                         alpha=float(body.get("alpha", DEFAULT_ALPHA)),
+                        standard=body.get("standard", "2021"),
                     )
                     self._send_json(res)
                     return

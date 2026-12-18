@@ -200,5 +200,109 @@ class TestSpecAndRunner(unittest.TestCase):
         self.assertEqual(res_h["n_bits"], 128)
 
 
+class TestGMT2012(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.eng = Engine()
+        cls.b128, cls.n128 = cls.eng.pack_ascii_bits(S128.encode())
+        cls.b100, cls.n100 = cls.eng.pack_ascii_bits(S100.encode())
+
+    def test_preset_2012_metadata(self) -> None:
+        p = PRESETS["2012-1m"]
+        self.assertEqual(p.standard, "2012")
+        self.assertEqual(p.sample_bits, 1_000_000)
+        self.assertEqual(p.item_count, 22)
+        self.assertFalse(p.has_uniformity)
+
+    def test_runs_dist_2012_matches_formula(self) -> None:
+        # Independent reference for GM/T 0005-2012 Section 4.4.7
+        bits = S128
+        n = len(bits)
+        k = 0
+        for i in range(1, 60):
+            if (n - i + 3) / (2 ** (i + 2)) >= 5.0:
+                k = i
+            else:
+                break
+        b = [0] * (k + 1)
+        g = [0] * (k + 1)
+        cur, rlen = bits[0], 0
+        for ch in bits:
+            if ch == cur:
+                rlen += 1
+            else:
+                if rlen <= k:
+                    (b if cur == "1" else g)[rlen] += 1
+                cur, rlen = ch, 1
+        if rlen <= k:
+            (b if cur == "1" else g)[rlen] += 1
+        exp_v = sum(
+            ((b[i] - (n - i + 3) / (2 ** (i + 2))) ** 2 + (g[i] - (n - i + 3) / (2 ** (i + 2))) ** 2)
+            / ((n - i + 3) / (2 ** (i + 2)))
+            for i in range(1, k + 1)
+        )
+        exp_p = self.eng.igamc(k - 1, exp_v / 2.0)
+
+        r12 = self.eng.runs_dist_2012(self.b128, self.n128)
+        r21 = self.eng.runs_dist(self.b128, self.n128)
+        self.assertEqual(r12.status, GMT_OK)
+        self.assertAlmostEqual(r12.stat, exp_v, places=10)
+        self.assertAlmostEqual(r12.p_value, exp_p, places=10)
+        self.assertNotAlmostEqual(r12.stat, r21.stat, places=3)
+
+    def test_longest_run_2012_pi_table(self) -> None:
+        # m=128: pi_2 differs (0.2493 vs 0.2494); m=10000: all 7 entries differ
+        data = bytes([(i * 37 + 13) & 0xFF for i in range(125_000)])
+        r12 = self.eng.longest_run_2012(data, 1_000_000, 10000, 1)
+        r21 = self.eng.longest_run(data, 1_000_000, 10000, 1)
+        self.assertEqual(r12.status, GMT_OK)
+        self.assertNotAlmostEqual(r12.stat, r21.stat, places=4)
+
+        r12_128 = self.eng.longest_run_2012(data, 10_000, 128, 1)
+        r21_128 = self.eng.longest_run(data, 10_000, 128, 1)
+        self.assertEqual(r12_128.status, GMT_OK)
+        self.assertNotAlmostEqual(r12_128.stat, r21_128.stat, places=5)
+
+    def test_dft_2012_variance_factor(self) -> None:
+        import math
+
+        r12 = self.eng.dft_2012(self.b100, self.n100)
+        r21 = self.eng.dft(self.b100, self.n100)
+        self.assertEqual(r12.status, GMT_OK)
+        self.assertAlmostEqual(r12.stat / r21.stat, math.sqrt(4.0 / 3.8), places=10)
+
+    def test_serial_2012_combined(self) -> None:
+        raw = self.eng.serial(self.b128, self.n128, 2)
+        task = [t for t in PRESETS["2012-1m"].tasks if t.key == "serial_2"][0]
+        items = self.eng.run_tasks(self.b128, self.n128, [task])
+        self.assertEqual(len(items), 1)
+        self.assertAlmostEqual(items[0].p_value, min(raw.p_value, raw.p_value2), places=12)
+        self.assertAlmostEqual(items[0].p_value1, raw.p_value, places=12)
+        self.assertAlmostEqual(items[0].p_value2, raw.p_value2, places=12)
+
+    def test_runner_and_quick_2012(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p_bin = Path(td) / "s2.bin"
+            p_bin.write_bytes(os.urandom(125_000 * 2))
+            rep = run_file_test(p_bin, preset_id=None, standard="2012", workers=2)
+            self.assertEqual(rep.standard, "GM/T 0005—2012")
+            self.assertFalse(rep.has_uniformity)
+            self.assertEqual(rep.sample_count, 2)
+            self.assertEqual(rep.total_items, 22)
+            self.assertTrue(all(it.uniformity_ok for it in rep.items))
+            self.assertIn("GM/T 0005—2012", export_html(rep))
+            self.assertIn("2012版无", export_html(rep))
+            self.assertIn("不适用", export_csv(rep))
+            self.assertFalse(json.loads(export_json(rep))["has_uniformity"])
+
+        q = run_quick_sample(S128, standard="2012")
+        self.assertEqual(q["standard"], "2012")
+        self.assertFalse(q["has_uniformity"])
+        self.assertTrue(all(it["q_value"] is None for it in q["items"]))
+        self.assertEqual(q["items"][0]["section"], "4.4.2")
+        # 2012 monobit V is |S_n|/sqrt(n) >= 0
+        self.assertGreaterEqual(q["items"][0]["stat"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

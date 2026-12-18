@@ -21,8 +21,9 @@ def _print_report(report: TestReport) -> None:
     print(f"数据源    : {report.source} ({report.source_format}, {report.bit_order.upper()})")
     print(f"检测规格  : {report.preset_name}")
     print(f"样本规模  : {report.sample_count:,} × {report.sample_bits:,} bit")
+    alpha_info = f"α={report.alpha}, α_T={report.alpha_t}" if report.has_uniformity else f"α={report.alpha} (2012 版无均匀性判定)"
     print(
-        f"判定阈值  : α={report.alpha}, α_T={report.alpha_t}, "
+        f"判定阈值  : {alpha_info}, "
         f"最低通过数 ≥ {report.min_pass}/{report.sample_count} (精确 {report.min_pass_exact:.2f})"
     )
     print(f"耗时      : {report.elapsed_sec:.3f} s ({report.workers} 线程)")
@@ -35,7 +36,7 @@ def _print_report(report: TestReport) -> None:
     print(header)
     print("-" * len(header) + "-" * 18)
     for i, it in enumerate(report.items, 1):
-        pt_s = "   —    " if report.sample_count == 1 else f"{it.uniformity_pt:9.6f}"
+        pt_s = "   —    " if (not report.has_uniformity or report.sample_count == 1) else f"{it.uniformity_pt:9.6f}"
         verdict = "PASS" if it.passed else "FAIL"
         print(
             f"{i:>2}  {it.section:<4}  {it.label:<30}  "
@@ -66,6 +67,7 @@ def _cmd_test(args: argparse.Namespace) -> int:
         report = run_file_test(
             args.path,
             preset_id=args.preset,
+            standard=args.standard,
             sample_count=args.samples,
             fmt=args.format,
             bit_order=args.bit_order,
@@ -103,14 +105,16 @@ def _cmd_quick(args: argparse.Namespace) -> int:
         args.sequence,
         input_mode="hex" if args.hex else "bits",
         alpha=args.alpha,
+        standard=args.standard,
     )
-    print(f"长度: {res['n_bits']} bit (0: {res['zeros']}, 1: {res['ones']}) | 耗时: {res['elapsed_ms']} ms")
-    print(f"{'条款':<4}  {'检测项目':<30}  {'统计量 V':>12}  {'P_value':>10}  {'Q_value':>10}  {'判定'}")
-    print("-" * 88)
+    print(f"标准: {res['standard_label']} | 长度: {res['n_bits']} bit (0: {res['zeros']}, 1: {res['ones']}) | 耗时: {res['elapsed_ms']} ms")
+    print(f"{'条款':<6}  {'检测项目':<30}  {'统计量 V':>12}  {'P_value':>10}  {'Q_value':>10}  {'判定'}")
+    print("-" * 90)
     for it in res["items"]:
+        q_s = "    —     " if it["q_value"] is None else f"{it['q_value']:10.6f}"
         print(
-            f"{it['section']:<4}  {it['label']:<30}  {it['stat']:12.6f}  "
-            f"{it['p_value']:10.6f}  {it['q_value']:10.6f}  {'PASS' if it['passed'] else 'FAIL'}"
+            f"{it['section']:<6}  {it['label']:<30}  {it['stat']:12.6f}  "
+            f"{it['p_value']:10.6f}  {q_s}  {'PASS' if it['passed'] else 'FAIL'}"
         )
     print(f"\n判定: {'PASS' if res['passed'] else 'FAIL'} ({res['passed_items']}/{res['total_items']})")
     return 0 if res["passed"] else 1
@@ -195,8 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
     # test
     p_test = sub.add_parser("test", help="对文件或目录中的样本集执行随机性检测")
     p_test.add_argument("path", help="待检测的二进制/ASCII 文件路径，或包含多个样本文件的目录")
-    p_test.add_argument("-p", "--preset", default="20k", choices=["20k", "1m", "100m"],
-                        help="附录 A 样本长度预设（默认: 20k）")
+    p_test.add_argument("--standard", default="2021", choices=["2021", "2012"],
+                        help="标准版本：2021（默认）或 2012")
+    p_test.add_argument("-p", "--preset", default=None, choices=["20k", "1m", "100m", "2012-1m", "2012"],
+                        help="样本长度预设（2021 默认 20k；2012 默认 2012-1m）")
     p_test.add_argument("-s", "--samples", type=int, default=None,
                         help="检测样本数量（默认检测全部可用完整样本）")
     p_test.add_argument("-f", "--format", default="auto", choices=["auto", "binary", "ascii"],
@@ -223,6 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
     # quick
     p_q = sub.add_parser("quick", help="对 0/1 比特串或十六进制串执行单样本快速检测")
     p_q.add_argument("sequence", help="0/1 比特串或十六进制字符串")
+    p_q.add_argument("--standard", default="2021", choices=["2021", "2012"], help="标准版本（默认: 2021）")
     p_q.add_argument("--hex", action="store_true", help="按十六进制解析输入")
     p_q.add_argument("--alpha", type=float, default=DEFAULT_ALPHA, help="显著性水平 α")
     p_q.set_defaults(func=_cmd_quick)
@@ -230,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     # generate
     p_gen = sub.add_parser("generate", help="使用系统 CSPRNG (os.urandom) 生成测试样本")
     p_gen.add_argument("out", help="输出文件路径")
-    p_gen.add_argument("-p", "--preset", default="20k", choices=["20k", "1m", "100m"])
+    p_gen.add_argument("-p", "--preset", default="20k", choices=["20k", "1m", "100m", "2012-1m"])
     p_gen.add_argument("-s", "--samples", type=int, default=100, help="样本数量（默认: 100）")
     p_gen.add_argument("-f", "--format", default="binary", choices=["binary", "ascii"])
     p_gen.add_argument("--biased", action="store_true", help="注入明显偏差（用于验证未通过场景）")

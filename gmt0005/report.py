@@ -35,11 +35,11 @@ def export_csv(report: TestReport) -> str:
             it.min_pass,
             f"{it.pass_rate:.6f}",
             "通过" if it.pass_rate_ok else "未通过",
-            f"{it.uniformity_v:.6f}",
-            f"{it.uniformity_pt:.6f}",
-            "通过" if it.uniformity_ok else "未通过",
+            f"{it.uniformity_v:.6f}" if report.has_uniformity else "",
+            f"{it.uniformity_pt:.6f}" if report.has_uniformity else "",
+            ("通过" if it.uniformity_ok else "未通过") if report.has_uniformity else "不适用",
             "通过" if it.passed else "未通过",
-            *it.q_bins,
+            *(it.q_bins if report.has_uniformity else [""] * len(it.q_bins)),
         ])
     return buf.getvalue()
 
@@ -91,14 +91,19 @@ def export_html(report: TestReport) -> str:
     rows_html = []
     for idx, it in enumerate(report.items, 1):
         pr_badge = '<span class="b b-ok">通过</span>' if it.pass_rate_ok else '<span class="b b-bad">未通过</span>'
-        if report.sample_count == 1:
+        if not report.has_uniformity:
+            pt_cell = "—"
+            u_badge = '<span class="b b-na">2012版无</span>'
+            spark = '<span style="color:#94a3b8;font-size:12px;">—</span>'
+        elif report.sample_count == 1:
             pt_cell = "—"
             u_badge = '<span class="b b-na">单样本</span>'
+            spark = _svg_sparkline(it.q_bins, expected_bin)
         else:
             pt_cell = f"{it.uniformity_pt:.6f}"
             u_badge = '<span class="b b-ok">通过</span>' if it.uniformity_ok else '<span class="b b-bad">未通过</span>'
+            spark = _svg_sparkline(it.q_bins, expected_bin)
         f_badge = '<span class="b b-ok">通过</span>' if it.passed else '<span class="b b-bad">未通过</span>'
-        spark = _svg_sparkline(it.q_bins, expected_bin)
         rows_html.append(f"""
         <tr>
           <td>{idx}</td>
@@ -121,7 +126,7 @@ def export_html(report: TestReport) -> str:
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>GM/T 0005—2021 随机性检测报告 - {esc(report.source)}</title>
+<title>{esc(report.standard)} 随机性检测报告 - {esc(report.source)}</title>
 <style>
   body {{ font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif; margin: 28px auto; max-width: 1180px; color: #0f172a; background: #f8fafc; padding: 0 18px; }}
   h1 {{ font-size: 22px; margin: 0 0 6px; }}
@@ -159,7 +164,7 @@ def export_html(report: TestReport) -> str:
     </div>
     <div style="text-align:right;font-size:13px;color:#334155;">
       <div>通过率阈值：≥ {report.min_pass} / {report.sample_count}（精确 {report.min_pass_exact:.2f}）</div>
-      <div>α = {report.alpha}，α<sub>T</sub> = {report.alpha_t}</div>
+      <div>{f"α = {report.alpha}，α<sub>T</sub> = {report.alpha_t}" if report.has_uniformity else f"α = {report.alpha}（2012 版仅判定通过率）"}</div>
     </div>
   </div>
   <div class="meta">
@@ -181,7 +186,7 @@ def export_html(report: TestReport) -> str:
       {"".join(rows_html)}
     </tbody>
   </table>
-  <div class="foot">红色虚线为 Q_value 10 区间均匀分布理论期望值（s / 10 = {expected_bin:.1f}）。</div>
+  <div class="foot">{f"红色虚线为 Q_value 10 区间均匀分布理论期望值（s / 10 = {expected_bin:.1f}）。" if report.has_uniformity else "GM/T 0005—2012 仅依据各检测项的样本通过率进行判定，不包含 Q_value 分布均匀性检测。"}</div>
 </body>
 </html>"""
 

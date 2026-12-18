@@ -107,6 +107,8 @@ class TestReport:
     passed: bool
     passed_items: int
     total_items: int
+    standard_version: str = "2021"
+    has_uniformity: bool = True
     warnings: List[str] = field(default_factory=list)
     items: List[ItemSummary] = field(default_factory=list)
     # Optional per-sample rows for small runs or detailed export
@@ -115,6 +117,8 @@ class TestReport:
     def to_dict(self, include_details: bool = False) -> dict:
         d = {
             "standard": self.standard,
+            "standard_version": self.standard_version,
+            "has_uniformity": self.has_uniformity,
             "created_at": self.created_at,
             "source": self.source,
             "source_format": self.source_format,
@@ -335,6 +339,9 @@ def _finalize_report(
     workers: int,
     warnings: List[str],
     sample_details: Optional[List[Dict[str, object]]],
+    standard_version: str = "2021",
+    standard_label: str = "GM/T 0005—2021",
+    has_uniformity: bool = True,
 ) -> TestReport:
     req_pass, req_exact = min_pass_count(sample_count, alpha)
     items: List[ItemSummary] = []
@@ -346,13 +353,12 @@ def _finalize_report(
         pr_min, pr_exact = min_pass_count(s, alpha) if s != sample_count else (req_pass, req_exact)
         pass_rate = (acc.passed / s) if s > 0 else 0.0
         pass_rate_ok = (s > 0) and (acc.errors == 0) and (acc.passed >= pr_exact - 1e-12)
-        if s >= 1:
+        if has_uniformity and s >= 1:
             pt, uv = engine.uniformity_pt(acc.bins)
         else:
             pt, uv = 0.0, 0.0
-        # For single-sample checks (s == 1), Section 5.x.3 judges solely by P_value >= alpha.
-        # For sample sets (s >= 2), Section 6.3 checks P_T >= alpha_T.
-        uniformity_ok = True if sample_count == 1 else (s > 0 and pt >= alpha_t)
+        # GM/T 0005-2012 has no Q_value uniformity test; single-sample (s==1) also skips uniformity.
+        uniformity_ok = (not has_uniformity) or sample_count == 1 or (s > 0 and pt >= alpha_t)
         item_ok = pass_rate_ok and uniformity_ok
         if item_ok:
             passed_items += 1
@@ -390,7 +396,9 @@ def _finalize_report(
         )
 
     return TestReport(
-        standard="GM/T 0005—2021",
+        standard=standard_label,
+        standard_version=standard_version,
+        has_uniformity=has_uniformity,
         created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         source=source_desc,
         source_format=source_format,
@@ -418,7 +426,8 @@ def _finalize_report(
 def run_file_test(
     source_path: str | Path,
     *,
-    preset_id: str = "20k",
+    preset_id: Optional[str] = "20k",
+    standard: Optional[str] = None,
     sample_count: Optional[int] = None,
     fmt: str = "auto",
     bit_order: str = "msb",
@@ -431,9 +440,9 @@ def run_file_test(
     on_progress: Optional[ProgressCallback] = None,
     engine: Optional[Engine] = None,
 ) -> TestReport:
-    """对文件或目录中的样本集执行 GM/T 0005-2021 多线程随机性检测。"""
+    """对文件或目录中的样本集执行 GM/T 0005 多线程随机性检测。"""
     eng = engine or get_engine()
-    preset: Preset = get_preset(preset_id)
+    preset: Preset = get_preset(preset_id, standard=standard)
     tasks = filter_tasks(preset.tasks, only_tasks)
     if not tasks:
         raise ValueError("未选择任何检测项目。")
@@ -463,13 +472,20 @@ def run_file_test(
         )
     if target != STANDARD_SAMPLE_COUNT:
         if target == 1:
-            warnings.append(
-                f"当前为单样本检测（s=1），仅依据第 5 章 P_value ≥ {alpha} 判定；"
-                f"GM/T 0005—2021 第 6 章规范要求样本集数量 s={STANDARD_SAMPLE_COUNT} 并同时判定分布均匀性。"
-            )
+            if preset.has_uniformity:
+                warnings.append(
+                    f"当前为单样本检测（s=1），仅依据第 5 章 P_value ≥ {alpha} 判定；"
+                    f"GM/T 0005—2021 第 6 章规范要求样本集数量 s={STANDARD_SAMPLE_COUNT} 并同时判定分布均匀性。"
+                )
+            else:
+                warnings.append(
+                    f"当前为单样本检测（s=1），依据 GM/T 0005—2012 第 4 章 P_value ≥ {alpha} 判定；"
+                    f"第 5 章建议样本数量 s={STANDARD_SAMPLE_COUNT}。"
+                )
         else:
+            clause = "第 6.1 节要求" if preset.has_uniformity else "第 5.1 节建议"
             warnings.append(
-                f"当前样本数量 s={target}（规范第 6.1 节要求 s={STANDARD_SAMPLE_COUNT}）。"
+                f"当前样本数量 s={target}（{preset.standard_label} {clause} s={STANDARD_SAMPLE_COUNT}）。"
             )
     if only_tasks:
         warnings.append(
@@ -560,6 +576,9 @@ def run_file_test(
         workers=n_workers,
         warnings=warnings,
         sample_details=details,
+        standard_version=preset.standard,
+        standard_label=preset.standard_label,
+        has_uniformity=preset.has_uniformity,
     )
 
 
@@ -586,6 +605,7 @@ def run_quick_sample(
     *,
     input_mode: str = "bits",
     alpha: float = DEFAULT_ALPHA,
+    standard: str = "2021",
     engine: Optional[Engine] = None,
 ) -> dict:
     """对用户粘贴的 0/1 比特串或十六进制串执行单样本全适用项快速检测。"""
@@ -596,18 +616,22 @@ def run_quick_sample(
         TEST_BLOCK_FREQ,
         TEST_CUSUM,
         TEST_DFT,
+        TEST_DFT_2012,
         TEST_LINEAR_COMPLEXITY,
         TEST_LONGEST_RUN,
+        TEST_LONGEST_RUN_2012,
         TEST_MATRIX_RANK,
         TEST_MAURER,
         TEST_MONOBIT,
         TEST_POKER,
         TEST_RUNS,
         TEST_RUNS_DIST,
+        TEST_RUNS_DIST_2012,
         TEST_SERIAL,
         _t,
     )
 
+    is_2012 = standard == "2012"
     eng = engine or get_engine()
     if input_mode == "hex":
         cleaned = "".join(text.split())
@@ -626,10 +650,12 @@ def run_quick_sample(
     if n_bits < 2:
         raise ValueError("输入比特串长度至少为 2 比特。")
 
-    # Choose sensible parameters based on n_bits (supports short Appendix C vectors too!)
-    if n_bits >= 1_000_000:
-        tasks: List[TaskSpec] = list(get_preset("1m").tasks)
-    elif n_bits >= 20_000:
+    # Choose sensible parameters based on n_bits & standard version
+    if is_2012 and n_bits >= 1_000_000:
+        tasks: List[TaskSpec] = list(get_preset("2012-1m").tasks)
+    elif not is_2012 and n_bits >= 1_000_000:
+        tasks = list(get_preset("1m").tasks)
+    elif not is_2012 and n_bits >= 20_000:
         tasks = list(get_preset("20k").tasks)
         if n_bits >= 1024:
             tasks.append(_t("matrix_rank", TEST_MATRIX_RANK, param_desc="32×32"))
@@ -638,38 +664,57 @@ def run_quick_sample(
         if n_bits >= 387840:
             tasks.append(_t("maurer_6_640", TEST_MAURER, 6, 640, param_desc="L=6, Q=640"))
     else:
-        tasks = [_t("monobit", TEST_MONOBIT)]
+        tasks = [_t("monobit", TEST_MONOBIT, section="4.4.2" if is_2012 else None)]
         if n_bits >= 20:
             bm = 100 if n_bits >= 1000 else (10 if n_bits >= 100 else max(2, n_bits // 10))
-            tasks.append(_t(f"block_freq_{bm}", TEST_BLOCK_FREQ, bm, param_desc=f"m={bm}"))
+            tasks.append(_t(f"block_freq_{bm}", TEST_BLOCK_FREQ, bm, param_desc=f"m={bm}",
+                            section="4.4.3" if is_2012 else None))
         if n_bits >= 16:
             pm = 4 if n_bits >= 64 else 2
-            tasks.append(_t(f"poker_{pm}", TEST_POKER, pm, param_desc=f"m={pm}"))
+            tasks.append(_t(f"poker_{pm}", TEST_POKER, pm, param_desc=f"m={pm}",
+                            section="4.4.4" if is_2012 else None))
         if n_bits >= 4:
-            sm = 3 if n_bits >= 256 else 2
-            tasks.append(_t(f"serial_{sm}", TEST_SERIAL, sm))
-        tasks.append(_t("runs", TEST_RUNS))
+            sm = 2 if is_2012 else (3 if n_bits >= 256 else 2)
+            tasks.append(_t(f"serial_{sm}", TEST_SERIAL, sm, combine_serial=is_2012,
+                            section="4.4.5" if is_2012 else None))
+        tasks.append(_t("runs", TEST_RUNS, section="4.4.6" if is_2012 else None))
         if n_bits >= 64:
-            tasks.append(_t("runs_dist", TEST_RUNS_DIST))
+            tasks.append(_t("runs_dist_2012" if is_2012 else "runs_dist",
+                            TEST_RUNS_DIST_2012 if is_2012 else TEST_RUNS_DIST))
         if n_bits >= 128:
-            lm = 128 if n_bits >= 6272 else 8
-            tasks.append(_t(f"longest_{lm}_1", TEST_LONGEST_RUN, lm, 1,
+            lm = 10000 if n_bits >= 750000 else (128 if n_bits >= 6272 else 8)
+            lr_id = TEST_LONGEST_RUN_2012 if is_2012 else TEST_LONGEST_RUN
+            tasks.append(_t(f"longest_{lm}_1", lr_id, lm, 1,
                             param_desc=f"m={lm}, \"1\"游程",
                             label=f"块内最大“1”游程检测 (m={lm})"))
-            tasks.append(_t(f"longest_{lm}_0", TEST_LONGEST_RUN, lm, 0,
-                            param_desc=f"m={lm}, \"0\"游程",
-                            label=f"块内最大“0”游程检测 (m={lm})"))
+            if not is_2012:
+                tasks.append(_t(f"longest_{lm}_0", lr_id, lm, 0,
+                                param_desc=f"m={lm}, \"0\"游程",
+                                label=f"块内最大“0”游程检测 (m={lm})"))
         if n_bits > 3:
-            tasks.append(_t("bin_deriv_3", TEST_BINARY_DERIV, 3, param_desc="k=3"))
+            tasks.append(_t("bin_deriv_3", TEST_BINARY_DERIV, 3, param_desc="k=3",
+                            section="4.4.9" if is_2012 else None))
         if n_bits > 1:
-            tasks.append(_t("autocorr_1", TEST_AUTOCORRELATION, 1, param_desc="d=1"))
+            tasks.append(_t("autocorr_1", TEST_AUTOCORRELATION, 1, param_desc="d=1",
+                            section="4.4.10" if is_2012 else None))
         if n_bits >= 1024:
-            tasks.append(_t("matrix_rank", TEST_MATRIX_RANK, param_desc="32×32"))
-        tasks.append(_t("cusum_fwd", TEST_CUSUM, 0, param_desc="前向", label="累加和检测（前向）"))
-        tasks.append(_t("cusum_bwd", TEST_CUSUM, 1, param_desc="后向", label="累加和检测（后向）"))
+            tasks.append(_t("matrix_rank", TEST_MATRIX_RANK, param_desc="32×32",
+                            section="4.4.11" if is_2012 else None))
+        tasks.append(_t("cusum_fwd", TEST_CUSUM, 0, param_desc="前向", label="累加和检测（前向）",
+                        section="4.4.12" if is_2012 else None))
+        if not is_2012:
+            tasks.append(_t("cusum_bwd", TEST_CUSUM, 1, param_desc="后向", label="累加和检测（后向）"))
         if n_bits >= 4:
-            tasks.append(_t("apen_2", TEST_APPROX_ENTROPY, 2, param_desc="m=2"))
-        tasks.append(_t("dft", TEST_DFT))
+            tasks.append(_t("apen_2", TEST_APPROX_ENTROPY, 2, param_desc="m=2",
+                            section="4.4.13" if is_2012 else None))
+        if is_2012 and n_bits >= 500:
+            tasks.append(_t("lin_comp_500", TEST_LINEAR_COMPLEXITY, 500, param_desc="m=500",
+                            section="4.4.14"))
+        if is_2012 and n_bits >= 387840:
+            tasks.append(_t("maurer_6_640", TEST_MAURER, 6, 640, param_desc="L=6, Q=640",
+                            section="4.4.15"))
+        tasks.append(_t("dft_2012" if is_2012 else "dft",
+                        TEST_DFT_2012 if is_2012 else TEST_DFT))
 
     t0 = time.perf_counter()
     results = eng.run_tasks(data, n_bits, tasks)
@@ -681,20 +726,28 @@ def run_quick_sample(
         for ik, lbl in zip(t.item_keys, t.item_labels):
             r = results[idx]
             idx += 1
-            rows.append({
+            stat_val = abs(r.stat) if (is_2012 and t.test_id in (TEST_MONOBIT, TEST_BINARY_DERIV)) else r.stat
+            row = {
                 "key": ik,
                 "section": t.section,
                 "label": lbl,
                 "param": t.param_desc,
                 "status": r.status,
-                "stat": r.stat,
+                "stat": stat_val,
                 "p_value": r.p_value,
-                "q_value": r.q_value,
+                "q_value": None if is_2012 else r.q_value,
                 "passed": r.status == GMT_OK and r.p_value >= alpha,
-            })
+            }
+            if r.p_value1 is not None and r.p_value2 is not None:
+                row["p_value1"] = r.p_value1
+                row["p_value2"] = r.p_value2
+            rows.append(row)
 
     ones = sum(bin(b).count("1") for b in data)
     return {
+        "standard": "2012" if is_2012 else "2021",
+        "standard_label": "GM/T 0005—2012" if is_2012 else "GM/T 0005—2021",
+        "has_uniformity": not is_2012,
         "n_bits": n_bits,
         "ones": ones,
         "zeros": n_bits - ones,
