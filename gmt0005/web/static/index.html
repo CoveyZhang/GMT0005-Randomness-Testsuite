@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GM/T 0005—2021 随机性检测系统</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="std-badge">GM/T 0005—2021</span>
+        <h1>随机性检测系统</h1>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="batch" role="tab">样本集检测</button>
+        <button class="tab" data-tab="quick" role="tab">单样本快速检测</button>
+        <button class="tab" data-tab="history" role="tab">检测历史</button>
+        <button class="tab" data-tab="spec" role="tab">规范与自检</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Tab 1: Batch Sample-Set Testing -->
+    <section id="tab-batch" class="tab-panel active">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>1. 选择待检数据</h2>
+          <div class="seg-group" id="source-mode-group">
+            <button class="seg active" data-mode="upload">上传文件</button>
+            <button class="seg" data-mode="local">本机路径（大文件免拷贝）</button>
+            <button class="seg" data-mode="demo">生成测试样本</button>
+          </div>
+        </div>
+
+        <div id="src-upload" class="src-box">
+          <label class="dropzone" id="dropzone">
+            <input type="file" id="file-input" hidden>
+            <div class="drop-title">点击选择或拖拽文件到此处</div>
+            <div class="drop-sub">支持原始二进制（.bin / .dat）及 ASCII 0/1 文本文件（.txt），流式上传不占内存</div>
+          </label>
+          <div id="upload-status" class="muted-line hidden"></div>
+        </div>
+
+        <div id="src-local" class="src-box hidden">
+          <div class="row-gap wrap">
+            <input type="text" id="local-path" class="input flex1" placeholder="点击右侧按钮选择文件夹或文件，也可直接粘贴路径">
+            <button type="button" class="btn btn-primary" id="btn-pick-dir">选择文件夹</button>
+            <button type="button" class="btn btn-secondary" id="btn-pick-file">选择文件</button>
+            <button type="button" class="btn btn-secondary" id="btn-inspect-local">检查样本数</button>
+          </div>
+          <div id="local-status" class="muted-line"></div>
+        </div>
+
+        <div id="src-demo" class="src-box hidden">
+          <div class="row-gap wrap">
+            <label class="field-inline">
+              <span>样本数量</span>
+              <input type="number" id="demo-samples" class="input input-sm" value="200" min="1" max="2000">
+            </label>
+            <label class="field-inline">
+              <span>数据类型</span>
+              <select id="demo-type" class="input input-md">
+                <option value="csprng">系统安全随机源（os.urandom）</option>
+                <option value="biased">注入偏差序列（用于验证未通过）</option>
+              </select>
+            </label>
+            <button class="btn btn-secondary" id="btn-gen-demo">生成并加载样本</button>
+          </div>
+          <div id="demo-status" class="muted-line">将按下方当前选中的附录 A 样本长度生成临时二进制文件。</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>2. 选择检测规格与参数</h2>
+          <span class="muted" id="cpu-hint"></span>
+        </div>
+
+        <div class="preset-grid" id="preset-grid"></div>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>检测样本数（留空=全部）</span>
+            <input type="number" id="opt-samples" class="input" placeholder="全部可用（规范要求 1000）" min="1">
+          </label>
+          <label class="field">
+            <span>输入格式</span>
+            <select id="opt-format" class="input">
+              <option value="auto">自动识别</option>
+              <option value="binary">原始二进制</option>
+              <option value="ascii">ASCII 0/1 文本</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>字节内比特序</span>
+            <select id="opt-bit-order" class="input">
+              <option value="msb">MSB 优先（高位在前）</option>
+              <option value="lsb">LSB 优先（低位在前）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>显著性水平 α（通过率）</span>
+            <input type="number" id="opt-alpha" class="input" value="0.01" step="0.001" min="0.0001" max="0.5">
+          </label>
+          <label class="field">
+            <span>显著性水平 α<sub>T</sub>（均匀性）</span>
+            <input type="number" id="opt-alpha-t" class="input" value="0.0001" step="0.0001" min="0.000001" max="0.5">
+          </label>
+          <label class="field">
+            <span>并发线程数（留空=自动）</span>
+            <input type="number" id="opt-workers" class="input" placeholder="自动" min="1" max="64">
+          </label>
+        </div>
+
+        <details class="task-picker">
+          <summary>自定义勾选检测项目（默认全选以符合规范要求）</summary>
+          <div class="picker-actions">
+            <button type="button" class="link-btn" id="btn-check-all">全选</button>
+            <button type="button" class="link-btn" id="btn-uncheck-all">全不选</button>
+          </div>
+          <div class="checkbox-grid" id="task-checkboxes"></div>
+        </details>
+
+        <div class="action-bar">
+          <button class="btn btn-primary btn-lg" id="btn-start">开始随机性检测</button>
+          <button class="btn btn-danger hidden" id="btn-cancel">取消任务</button>
+          <span id="start-error" class="error-text"></span>
+        </div>
+
+        <div id="progress-box" class="progress-box hidden">
+          <div class="progress-meta">
+            <span id="progress-text">准备中...</span>
+            <span id="progress-eta"></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Report Output -->
+      <div id="report-area" class="hidden">
+        <div id="verdict-banner" class="verdict-banner">
+          <div>
+            <div class="verdict-title" id="verdict-title">—</div>
+            <div class="verdict-sub" id="verdict-sub">—</div>
+          </div>
+          <div class="export-group">
+            <button class="btn btn-secondary" data-export="html">导出 HTML</button>
+            <button class="btn btn-secondary" data-export="csv">导出 CSV</button>
+            <button class="btn btn-secondary" data-export="json">导出 JSON</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div id="warn-box" class="warn-box hidden"></div>
+
+        <!-- Detailed Q_value chart for selected item -->
+        <div class="panel" id="detail-panel">
+          <div class="panel-head">
+            <h2 id="detail-title">Q_value 分布直方图（点击下方任意检测项切换）</h2>
+            <span class="muted" id="detail-sub"></span>
+          </div>
+          <div class="detail-layout">
+            <div id="detail-chart" class="chart-wrap"></div>
+            <div id="detail-stats" class="detail-stats"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>各检测项目结果明细</h2>
+            <div class="row-gap">
+              <label class="field-inline">
+                <input type="checkbox" id="filter-failed">
+                <span>仅显示未通过项</span>
+              </label>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="result-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>条款</th>
+                  <th class="left">检测项目</th>
+                  <th>参数</th>
+                  <th>通过样本数</th>
+                  <th>通过率判定</th>
+                  <th>均匀性 P<sub>T</sub></th>
+                  <th>Q<sub>value</sub> 分布</th>
+                  <th>判定</th>
+                </tr>
+              </thead>
+              <tbody id="result-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Quick Single-Sample Check -->
+    <section id="tab-quick" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>单样本快速检测</h2>
+          <div class="seg-group" id="quick-mode-group">
+            <button class="seg active" data-qmode="bits">0/1 比特串</button>
+            <button class="seg" data-qmode="hex">十六进制（Hex）</button>
+          </div>
+        </div>
+        <div class="quick-presets">
+          <span class="muted">填充示例：</span>
+          <button class="link-btn" id="btn-fill-c1">附录 C.1（128 bit）</button>
+          <button class="link-btn" id="btn-fill-c2">附录 C.2 / π（100 bit）</button>
+          <button class="link-btn" id="btn-fill-rand">随机 20,000 bit</button>
+          <button class="link-btn" id="btn-fill-clear">清空</button>
+        </div>
+        <textarea id="quick-input" class="textarea" rows="5" placeholder="粘贴 0/1 比特串（自动忽略空白）或十六进制字符串..."></textarea>
+        <div class="action-bar">
+          <label class="field-inline">
+            <span>α</span>
+            <input type="number" id="quick-alpha" class="input input-sm" value="0.01" step="0.001">
+          </label>
+          <button class="btn btn-primary" id="btn-quick-run">立即检测</button>
+          <span id="quick-error" class="error-text"></span>
+        </div>
+      </div>
+
+      <div id="quick-result" class="panel hidden">
+        <div class="panel-head">
+          <h2 id="quick-summary">检测结果</h2>
+          <span class="muted" id="quick-meta"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>条款</th>
+                <th class="left">检测项目</th>
+                <th>参数</th>
+                <th>统计量 V</th>
+                <th>P_value</th>
+                <th>Q_value</th>
+                <th>判定</th>
+              </tr>
+            </thead>
+            <tbody id="quick-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: History -->
+    <section id="tab-history" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>本次会话检测历史</h2>
+          <button class="btn btn-secondary" id="btn-refresh-history">刷新</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th class="left">数据源</th>
+                <th>规格</th>
+                <th>样本数</th>
+                <th>通过项</th>
+                <th>耗时</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody">
+              <tr><td colspan="8" class="muted">暂无检测记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Spec & Self-Check -->
+    <section id="tab-spec" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>附录 C 标准向量快速自检</h2>
+          <button class="btn btn-primary" id="btn-self-check">运行自检</button>
+        </div>
+        <p class="muted">校验 C.1–C.9、C.11、C.12、C.15 与 C.16 共 16 组 P_value / Q_value / P_T 输出是否与 GM/T 0005—2021 附录 C 精确一致（误差 &lt; 10<sup>-6</sup>）。</p>
+        <div id="verify-output" class="hidden"></div>
+      </div>
+
+      <div class="panel">
+        <h2>第 6 章 随机性检测判定规则</h2>
+        <ul class="spec-list">
+          <li><strong>样本数量（6.1）</strong>：规范要求样本集数量 <code>s = 1000</code>；同一方法采用不同参数、模式（如块内最大“1”/“0”游程、前/后向累加和）或统计量（重叠子序列 <code>P_value1</code>/<code>P_value2</code>）时，均作为独立检测项分别判定。</li>
+          <li><strong>样本通过率判定（6.2）</strong>：默认 <code>α = 0.01</code>。统计 <code>P_value ≥ α</code> 的样本个数，需满足 ≥ <code>s · (1 - α - 3 · √(α(1 - α) / s))</code>。例如 <code>s = 1000</code> 时至少通过 <strong>981</strong> 个样本。</li>
+          <li><strong>样本分布均匀性判定（6.3）</strong>：默认 <code>α_T = 0.0001</code>，将 <code>Q_value</code> 在 <code>[0, 1]</code> 分为 <code>k = 10</code> 个均匀子区间，计算卡方统计量 <code>V = Σ (F_i - s/k)² / (s/k)</code> 及 <code>P_T = igamc((k-1)/2, V/2)</code>，要求 <code>P_T ≥ α_T</code>。</li>
+          <li><strong>综合判定（6.4）</strong>：当且仅当<strong>全部</strong>独立检测项目同时满足通过率判定和分布均匀性判定时，样本集通过随机性检测。</li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <h2>附录 A 三种标准样本长度及检测设置</h2>
+        <div id="spec-presets-wrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
